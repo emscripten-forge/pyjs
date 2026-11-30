@@ -103,7 +103,10 @@ GL JS is always in the runtime, but only at WebGL1 level. cmake options
 **only into the runtime** (`PRIVATE` on `pyjs_runtime_browser`, not INTERFACE:
 downstream executables like xeus-python are not forced to). Side modules
 (imgui-bundle, ctypes / PyOpenGL via `ctypes.CDLL(None)`) resolve GL / SDL from
-the main module. Python: `pyjs.set_canvas(canvas)` (`Module.canvas` +
+the main module. Python: GLFW 3: cmake option `PYJS_GLFW` (`-sUSE_GLFW=3`, default ON, also `PRIVATE`
+on the runtime) adds emscripten's `libglfw.js` (JS only, not part of
+`INCLUDE_FULL_LIBRARY`); it uses `window`, so main thread only. Python:
+`pyjs.set_canvas(canvas)` (`Module.canvas` +
 `specialHTMLTargets["#canvas"]`, `Module._set_canvas` in `src/js/runtime.ts`),
 `pyjs.request_animation_frame_loop(cb)` (`emscripten_request_animation_frame_loop`,
 `src/module.cpp`). Tests: `tests/test_webgl.py` (context via

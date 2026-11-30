@@ -140,11 +140,12 @@ promises settle.
 .. autoapifunction:: pyjs.cancel_main_loop
 ```
 
-## Graphics: WebGL2 / OpenGL ES 3, SDL2
+## Graphics: WebGL2 / OpenGL ES 3, SDL2, GLFW
 
-The runtime contains emscripten's WebGL2 (OpenGL ES 3) and SDL2 support, so
-extension modules using GLES 3 or SDL2 (e.g. via `ctypes` or C++) work in the
-browser. They render into the canvas set with `set_canvas`.
+The runtime contains emscripten's WebGL2 (OpenGL ES 3), SDL2 and GLFW 3
+support, so extension modules using GLES 3, SDL2 or GLFW (e.g. via `ctypes` or
+C++) work in the browser. They render into the canvas set with `set_canvas`.
+GLFW needs `window`, so it only works in the main thread, not in a worker.
 
 ```{eval-rst}
 .. autoapifunction:: pyjs.set_canvas

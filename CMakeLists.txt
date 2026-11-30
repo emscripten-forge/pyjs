@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.0)
-project(pyjs VERSION 6.1.0 DESCRIPTION "pyjs")
+project(pyjs VERSION 6.2.0 DESCRIPTION "pyjs")
 
 # What this builds:
 #   pyjs                  libpyjs.a: the Python <-> JavaScript bridge. An
@@ -36,6 +36,10 @@ option(PYJS_WEBGL "Enable WebGL2 / OpenGL ES 3 support in the runtime" ON)
 # SDL2 (emscripten port) in the runtime: window / input / GL context for side
 # modules like imgui-bundle's hello_imgui; must live in the main module
 option(PYJS_SDL2 "Enable SDL2 support (emscripten sdl2 port) in the runtime" ON)
+
+# GLFW 3 (emscripten's JS implementation) in the runtime, for side modules
+# like raylib; unlike GL it is not part of a MAIN_MODULE=1 runtime by default
+option(PYJS_GLFW "Enable GLFW 3 support in the runtime" ON)
 
 if(NOT DEFINED PY_VERSION)
     message(FATAL_ERROR "PY_VERSION is not set: pass the python version of the host environment, e.g. -DPY_VERSION=3.14")
@@ -209,6 +213,9 @@ if(PYJS_WEBGL)
 endif()
 if(PYJS_SDL2)
     target_link_options(pyjs_runtime_browser PRIVATE "SHELL: -sUSE_SDL=2")
+endif()
+if(PYJS_GLFW)
+    target_link_options(pyjs_runtime_browser PRIVATE "SHELL: -sUSE_GLFW=3")
 endif()
 
 ##########################################################

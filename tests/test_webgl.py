@@ -58,6 +58,47 @@ def test_sdl2_in_runtime():
     assert pyjs_core._module._SDL_GL_CreateContext is not None
 
 
+def test_glfw_in_runtime():
+    """The runtime is linked with emscripten's GLFW 3 (CMake option
+    PYJS_GLFW)."""
+    assert pyjs_core._module._glfwInit is not None
+    assert pyjs_core._module._glfwCreateWindow is not None
+    assert pyjs_core._module._glfwSwapBuffers is not None
+
+
+def test_glfw_window_via_ctypes():
+    """Create a GLFW window on a canvas set with `pyjs.set_canvas` and call GL
+    through ctypes. Main thread only: emscripten's GLFW needs `window`."""
+    if not pyjs.js.Reflect.has(pyjs.js.globalThis, "document"):
+        print("skip test_glfw_window_via_ctypes: no document (worker)")
+        return
+    pyjs.set_canvas(_new_canvas())
+
+    lib = ctypes.CDLL(None)
+    lib.glfwCreateWindow.restype = ctypes.c_void_p
+    lib.glfwCreateWindow.argtypes = [
+        ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p]
+    lib.glfwMakeContextCurrent.argtypes = [ctypes.c_void_p]
+    lib.glfwSwapBuffers.argtypes = [ctypes.c_void_p]
+    lib.glfwDestroyWindow.argtypes = [ctypes.c_void_p]
+
+    assert lib.glfwInit() == 1  # GLFW_TRUE
+    try:
+        window = lib.glfwCreateWindow(64, 64, b"pyjs", None, None)
+        if not window:
+            print("skip test_glfw_window_via_ctypes: no WebGL context")
+            return
+        lib.glfwMakeContextCurrent(window)
+        lib.glClearColor.argtypes = [ctypes.c_float] * 4
+        lib.glClearColor(0.0, 0.5, 1.0, 1.0)
+        lib.glClear(GL_COLOR_BUFFER_BIT)
+        assert lib.glGetError() == GL_NO_ERROR
+        lib.glfwSwapBuffers(window)
+        lib.glfwDestroyWindow(window)
+    finally:
+        lib.glfwTerminate()
+
+
 def test_gl_functions_via_ctypes():
     """GL functions (implemented in JS by emscripten) can be looked up from the
     main module with dlsym, as ctypes-based bindings (PyOpenGL) do."""

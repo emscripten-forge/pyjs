@@ -96,13 +96,14 @@ for side modules. Tests: `tests/test_webgpu.py` (in the runtime),
 `tests/test_webgpu_device.py` (adapter / device; skips without `navigator.gpu` or
 adapter, the usual case headless).
 
-WebGL2 / SDL2: `MAIN_MODULE=1` implies `INCLUDE_FULL_LIBRARY`, so emscripten's
+WebGL2 / SDL3: `MAIN_MODULE=1` implies `INCLUDE_FULL_LIBRARY`, so emscripten's
 GL JS is always in the runtime, but only at WebGL1 level. cmake options
-`PYJS_WEBGL` (`-lGL -sMAX_WEBGL_VERSION=2 -sFULL_ES3`) and `PYJS_SDL2`
-(`-sUSE_SDL=2`, port downloaded on first use), both default ON, link them
+`PYJS_WEBGL` (`-lGL -sMAX_WEBGL_VERSION=2 -sFULL_ES3`) and `PYJS_SDL3`
+(`-sUSE_SDL=3`, port downloaded on first use; SDL2 users like pygame-ce link
+their own copy with `-Wl,-Bsymbolic`), both default ON, link them
 **only into the runtime** (`PRIVATE` on `pyjs_runtime_browser`, not INTERFACE:
 downstream executables like xeus-python are not forced to). Side modules
-(imgui-bundle, ctypes / PyOpenGL via `ctypes.CDLL(None)`) resolve GL / SDL from
+(kivy, ctypes / PyOpenGL via `ctypes.CDLL(None)`) resolve GL / SDL from
 the main module. Python: GLFW 3: cmake option `PYJS_GLFW` (`-sUSE_GLFW=3`, default ON, also `PRIVATE`
 on the runtime) adds emscripten's `libglfw.js` (JS only, not part of
 `INCLUDE_FULL_LIBRARY`); it uses `window`, so main thread only. Python:

@@ -292,7 +292,7 @@ def request_animation_frame_loop(callback) -> AnimationFrameLoop:
 def set_canvas(canvas) -> None:
     """Make `canvas` the target of emscripten's GL / SDL / html5 code.
 
-    Sets `Module.canvas` (used by SDL2) and registers it as `"#canvas"` (used by
+    Sets `Module.canvas` and registers it as `"#canvas"` (used by SDL3,
     `emscripten_webgl_create_context("#canvas", ...)` and html5 event
     functions), so C / C++ code in extension modules renders into it.
 

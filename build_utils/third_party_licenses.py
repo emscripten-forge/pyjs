@@ -7,7 +7,7 @@ license texts of everything the package contains that is not pyjs itself.
 - `--shipped <env>`: every conda package of the shipped python environment
   (python, its stdlib extension modules with openssl / sqlite / xz, pip, ...)
 - `--emscripten <dir>`: emscripten's own code in the runtime (its JS runtime,
-  musl libc, libc++ / libc++abi, compiler-rt) and the ports it links (SDL2,
+  musl libc, libc++ / libc++abi, compiler-rt) and the ports it links (SDL3,
   emdawnwebgpu)
 
 The texts of a conda package are its `info/licenses/` files, read from the
@@ -31,7 +31,7 @@ EMSCRIPTEN_PARTS = [
     ("libc++", "system/lib/libcxx/LICENSE.TXT"),
     ("libc++abi", "system/lib/libcxxabi/LICENSE.TXT"),
     ("compiler-rt", "system/lib/compiler-rt/LICENSE.TXT"),
-    ("SDL2 (emscripten port)", "cache/ports/sdl2/*/LICENSE.txt"),
+    ("SDL3 (emscripten port)", "cache/ports/sdl3/*/LICENSE.txt"),
     ("Dawn / emdawnwebgpu (emscripten port)", "cache/ports/emdawnwebgpu/*/webgpu_cpp/LICENSE"),
 ]
 

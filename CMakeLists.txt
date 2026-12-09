@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.0)
-project(pyjs VERSION 6.2.0 DESCRIPTION "pyjs")
+project(pyjs VERSION 7.0.0 DESCRIPTION "pyjs")
 
 # What this builds:
 #   pyjs                  libpyjs.a: the Python <-> JavaScript bridge. An
@@ -33,9 +33,11 @@ option(PYJS_WEBGPU "Enable WebGPU support (emdawnwebgpu port)" ON)
 # flags)
 option(PYJS_WEBGL "Enable WebGL2 / OpenGL ES 3 support in the runtime" ON)
 
-# SDL2 (emscripten port) in the runtime: window / input / GL context for side
-# modules like imgui-bundle's hello_imgui; must live in the main module
-option(PYJS_SDL2 "Enable SDL2 support (emscripten sdl2 port) in the runtime" ON)
+# SDL3 (emscripten port) in the runtime: window / input / GL context / audio
+# for side modules like kivy; must live in the main module (one SDL instance
+# for all side modules). SDL2 has the same function names: a side module using
+# SDL2 links its own copy with -Wl,-Bsymbolic (as pygame-ce does)
+option(PYJS_SDL3 "Enable SDL3 support (emscripten sdl3 port) in the runtime" ON)
 
 # GLFW 3 (emscripten's JS implementation) in the runtime, for side modules
 # like raylib; unlike GL it is not part of a MAIN_MODULE=1 runtime by default
@@ -211,8 +213,8 @@ if(PYJS_WEBGL)
         "SHELL: -sFULL_ES3"
     )
 endif()
-if(PYJS_SDL2)
-    target_link_options(pyjs_runtime_browser PRIVATE "SHELL: -sUSE_SDL=2")
+if(PYJS_SDL3)
+    target_link_options(pyjs_runtime_browser PRIVATE "SHELL: -sUSE_SDL=3")
 endif()
 if(PYJS_GLFW)
     target_link_options(pyjs_runtime_browser PRIVATE "SHELL: -sUSE_GLFW=3")

@@ -304,8 +304,9 @@ export function installModuleApi(): void {
 
   /**
    * make `canvas` (HTMLCanvasElement or OffscreenCanvas) the canvas
-   * emscripten's GL / SDL / html5 code renders to: `Module.canvas` (SDL2) and
-   * the "#canvas" target (emscripten_webgl_create_context("#canvas"), events)
+   * emscripten's GL / SDL / html5 code renders to: `Module.canvas` and
+   * the "#canvas" target (SDL3, emscripten_webgl_create_context("#canvas"),
+   * events)
    */
   Module._set_canvas = (canvas: any) => {
     Module.canvas = canvas;

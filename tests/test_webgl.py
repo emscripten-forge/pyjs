@@ -52,10 +52,13 @@ def test_webgl2_in_runtime():
     assert pyjs_core._module._glDrawArraysInstanced is not None
 
 
-def test_sdl2_in_runtime():
-    """The runtime is linked with the SDL2 port (CMake option PYJS_SDL2)."""
+def test_sdl3_in_runtime():
+    """The runtime is linked with the SDL3 port (CMake option PYJS_SDL3)."""
     assert pyjs_core._module._SDL_CreateWindow is not None
     assert pyjs_core._module._SDL_GL_CreateContext is not None
+    # only in SDL3
+    assert pyjs_core._module._SDL_CreateWindowWithProperties is not None
+    assert pyjs_core._module._SDL_IOFromFile is not None
 
 
 def test_glfw_in_runtime():

@@ -188,6 +188,8 @@ def build_bundler(bundler, out, tgz, packages, work_dir):
     }
     if bundler == "parcel":
         package_json["source"] = "index.html"
+        # @lezer/lr 1.4.14 rejects the "json" dialect used by Parcel's source map parser.
+        package_json["overrides"] = {"@mischnic/json-sourcemap": {"@lezer/lr": "1.4.13"}}
         del package_json["type"]  # parcel: html entry
     (project / "package.json").write_text(json.dumps(package_json, indent=2))
     # vite / parcel: index.html is the entry; the others: copied next to the output

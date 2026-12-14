@@ -94,7 +94,8 @@ async def test_webgpu_wait_preserves_python_tasks():
                 return id => insert(id, Promise.reject(new Error("GPU operation failed")));
             """)(insert)
             try:
-                sync_wait()
+                with pytest.raises(RuntimeError, match="WebGPU request cancelled"):
+                    module.wait_for_adapter()
             finally:
                 internals.futureInsert = insert
                 gate.oldest()

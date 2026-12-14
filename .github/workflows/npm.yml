@@ -56,7 +56,10 @@ jobs:
           cache: true
 
       - name: Build pyjs and the npm package (wasm32 + wasm64)
-        run: pixi run npm-package
+        run: |
+          pixi run npm-package
+          test -s build_root/build_wasm32/_webgpu_wait.so
+          test -s build_root/build_wasm64/_webgpu_wait.so
 
       - name: Test the lock CLI of the package
         run: pixi run test-lock
@@ -71,7 +74,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: npm-package-dir
-          path: build_root/npm/package/
+          path: |
+            build_root/npm/package/
+            build_root/build_wasm32/_webgpu_wait.so
+            build_root/build_wasm64/_webgpu_wait.so
           if-no-files-found: error
           retention-days: 3
 
@@ -108,7 +114,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: npm-package-dir
-          path: build_root/npm/package
+          path: build_root
 
       # the browser + the system libraries it needs (apt)
       - name: Install the browser

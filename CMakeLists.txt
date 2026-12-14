@@ -27,6 +27,7 @@ endif()
 # executable using pyjs: as MAIN_MODULE it carries the JS implementation for
 # side modules
 option(PYJS_WEBGPU "Enable WebGPU support (emdawnwebgpu port)" ON)
+set(PYJS_EMDAWNWEBGPU_PORT "" CACHE FILEPATH "Patched Emscripten WebGPU port (empty: prepare the SDK port)")
 
 # OpenGL ES 3 / WebGL2 in the runtime (emscripten's GL JS library is always
 # included in a MAIN_MODULE=1 runtime, but only at WebGL1 level without these
@@ -117,7 +118,50 @@ endif()
 # the exported pyjsTargets.cmake e.g. xeus-python); the static lib itself does
 # not use webgpu.h
 if(PYJS_WEBGPU)
-    target_link_options(pyjs INTERFACE "SHELL: --use-port=emdawnwebgpu")
+    if(NOT PYJS_EMDAWNWEBGPU_PORT)
+        # Emscripten's port has one WebGPU implementation in the main module.
+        # Its timed waits must use pyjs' JSPI task-state switching.
+        find_program(EMBUILDER embuilder REQUIRED)
+        find_program(EM_CONFIG em-config REQUIRED)
+        find_program(PATCH_EXECUTABLE patch REQUIRED)
+        execute_process(COMMAND ${EMBUILDER} build emdawnwebgpu
+                        COMMAND_ERROR_IS_FATAL ANY)
+        execute_process(COMMAND ${EM_CONFIG} CACHE
+                        OUTPUT_VARIABLE EM_CACHE_DIR OUTPUT_STRIP_TRAILING_WHITESPACE
+                        COMMAND_ERROR_IS_FATAL ANY)
+        set(EMDAWN_SDK_PORT "${EM_CACHE_DIR}/ports/emdawnwebgpu/emdawnwebgpu_pkg")
+        set(EMDAWN_PORT "${CMAKE_CURRENT_BINARY_DIR}/emdawnwebgpu")
+        file(COPY "${EMDAWN_SDK_PORT}/" DESTINATION "${EMDAWN_PORT}")
+        # Reset the patched files on every reconfigure before applying the patch.
+        foreach(file webgpu/src/webgpu.cpp webgpu/src/library_webgpu.js)
+            file(COPY_FILE "${EMDAWN_SDK_PORT}/${file}" "${EMDAWN_PORT}/${file}")
+        endforeach()
+        set(EMDAWN_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/emdawnwebgpu-jspi.patch")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${EMDAWN_PATCH}")
+        set_property(TARGET pyjs APPEND PROPERTY INTERFACE_LINK_DEPENDS
+                     "$<BUILD_INTERFACE:${EMDAWN_PATCH}>")
+        execute_process(COMMAND ${PATCH_EXECUTABLE} -p1 -i "${EMDAWN_PATCH}"
+                        WORKING_DIRECTORY "${EMDAWN_PORT}" COMMAND_ERROR_IS_FATAL ANY)
+        set(PYJS_EMDAWNWEBGPU_PORT "${EMDAWN_PORT}/emdawnwebgpu.port.py")
+    endif()
+    get_filename_component(EMDAWN_PORT "${PYJS_EMDAWNWEBGPU_PORT}" DIRECTORY)
+    target_link_options(pyjs INTERFACE
+        "$<BUILD_INTERFACE:--use-port=${PYJS_EMDAWNWEBGPU_PORT}>"
+        "$<INSTALL_INTERFACE:--use-port=\${_IMPORT_PREFIX}/share/pyjs/emdawnwebgpu/emdawnwebgpu.port.py>"
+    )
+endif()
+
+option(PYJS_TEST_WEBGPU_WAIT "Build the native WebGPU browser test fixture" OFF)
+if(PYJS_WEBGPU AND PYJS_TEST_WEBGPU_WAIT)
+    add_executable(pyjs_test_webgpu_wait tests/webgpu_wait.c)
+    target_include_directories(pyjs_test_webgpu_wait PRIVATE
+        "${PYTHON_INCLUDE_DIR}" "${EMDAWN_PORT}/webgpu/include")
+    target_compile_options(pyjs_test_webgpu_wait PRIVATE -fPIC -fwasm-exceptions)
+    target_link_options(pyjs_test_webgpu_wait PRIVATE -sSIDE_MODULE=1 -fwasm-exceptions)
+    set_target_properties(pyjs_test_webgpu_wait PROPERTIES OUTPUT_NAME "_webgpu_wait" SUFFIX ".so")
+else()
+    # test-page stages this generated file by existence, including in CI.
+    file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/_webgpu_wait.so")
 endif()
 
 ##########################################################
@@ -235,6 +279,12 @@ install(FILES "$<TARGET_FILE_DIR:pyjs_runtime_browser>/pyjs_runtime_browser.wasm
 
 # libpyjs + its header + `find_package(pyjs)`: target pyjs
 install(TARGETS pyjs EXPORT pyjs-targets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+if(PYJS_WEBGPU)
+    install(FILES "${PYJS_EMDAWNWEBGPU_PORT}" DESTINATION share/pyjs/emdawnwebgpu
+            RENAME emdawnwebgpu.port.py)
+    install(DIRECTORY "${EMDAWN_PORT}/webgpu" "${EMDAWN_PORT}/webgpu_cpp"
+            DESTINATION share/pyjs/emdawnwebgpu)
+endif()
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/pyjs DESTINATION include)
 install(EXPORT pyjs-targets FILE pyjsTargets.cmake DESTINATION ${PYJS_CMAKECONFIG_INSTALL_DIR})
 # (also usable from the build tree)

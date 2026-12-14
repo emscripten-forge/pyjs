@@ -44,6 +44,8 @@
 #include "slot.hpp"
 
 #include <emscripten.h>
+#include <emscripten/promise.h>
+#include <cmath>
 
 #include <cstddef>
 #include <cmath>
@@ -171,38 +173,44 @@ EM_JS(int, pyjs_js_resume, (int token, double out), {
     return pyjsCore.jspiResume(token, out);
 });
 
-EM_JS(int, pyjs_webgpu_supported, (), {
+// Host hooks for native ports. The caller owns the em_promise_t and must
+// check the current entry before starting an operation that needs a wait.
+EM_JS(int, em_host_suspension_supported, (), {
     return pyjsCore.jspiEnabled();
 });
 
-// A Suspending import can trap on a nested JS frame before its body runs.
-EM_JS(int, pyjs_webgpu_can_wait, (), {
+EM_JS(int, pyjs_js_can_suspend, (), {
     return pyjsCore.canRunSync();
 });
 
-EM_JS(int, pyjs_webgpu_await, (double futures, int count, double timeout), {
+extern "C" int em_host_can_suspend()
+{
+    return Py_IsInitialized() && pyjs_js_can_suspend();
+}
+
+EM_JS_DEPS(pyjs_native_promise, "$getPromise");
+EM_JS(int, pyjs_native_await, (int id), {
     return 0;
 }
 if (typeof WebAssembly !== "undefined" && typeof WebAssembly.Suspending === "function") {
-    pyjs_webgpu_await = new WebAssembly.Suspending(function (futures, count, timeout) {
-        return pyjsCore.webgpuAwait(futures, count, timeout);
+    pyjs_native_await = new WebAssembly.Suspending(function (id) {
+        return pyjsCore.nativeAwait(getPromise(id));
     });
 }
 );
 
-EM_JS(double, pyjs_webgpu_resume, (int token), {
-    return pyjsCore.webgpuResume(token);
+EM_JS(double, pyjs_native_resume, (int token), {
+    return pyjsCore.nativeResume(token);
 });
 
-extern "C" double pyjs_webgpu_wait_any(const uint64_t* futures, size_t count, const int32_t* timeout)
+// Promise handles are JS allocator indices even on wasm64. NaN signals
+// rejection or a non-suspendable entry, not a valid numeric result.
+extern "C" double em_host_await_number(em_promise_t promise)
 {
-    if (!Py_IsInitialized() || !pyjs_webgpu_can_wait()) return -1;
+    if (!em_host_can_suspend()) return NAN;
     PyGILState_STATE gil = PyGILState_Ensure();
-    int token = pyjs_webgpu_await(static_cast<double>(reinterpret_cast<uintptr_t>(futures)),
-                                 static_cast<int>(count),
-                                 static_cast<double>(reinterpret_cast<uintptr_t>(timeout)));
-    // Dawn reserves zero for a real timeout, not an unavailable suspension.
-    double result = token ? pyjs_webgpu_resume(token) : -1;
+    int token = pyjs_native_await(static_cast<int>(reinterpret_cast<uintptr_t>(promise)));
+    double result = token ? pyjs_native_resume(token) : NAN;
     PyGILState_Release(gil);
     return result;
 }

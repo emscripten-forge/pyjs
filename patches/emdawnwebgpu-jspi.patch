@@ -20,6 +20,70 @@
        },
      },
  
+@@ -688,33 +692,31 @@
+-  // Returns a FutureID that was resolved, or kNullFutureId if timed out.
+-  emwgpuWaitAny__sig: 'dppp',
+-#if ASYNCIFY
+-  emwgpuWaitAny__async: true,
+-  emwgpuWaitAny: (futurePtr, futureCount, timeoutMSPtr) => Asyncify.handleAsync(async () => {
+-    var promises = [];
+-    if (timeoutMSPtr) {
+-      var timeoutMS = {{{ makeGetValue('timeoutMSPtr', 0, 'i32') }}};
+-      promises.length = futureCount + 1;
+-      promises[futureCount] = new Promise((resolve) => setTimeout(resolve, timeoutMS, 0));
+-    } else {
+-      promises.length = futureCount;
+-    }
+-
+-    for (var i = 0; i < futureCount; ++i) {
+-      // If any FutureID is not tracked, it means it must be done.
+-      var futureId = {{{ makeGetValue('(futurePtr + i * 8)', 0, 'i53') }}};
+-      if (!(futureId in WebGPU.Internals.futures)) {
+-        return futureId;
+-      }
+-      promises[i] = WebGPU.Internals.futures[futureId];
+-    }
+-
+-    const firstResolvedFuture = await Promise.race(promises);
+-    delete WebGPU.Internals.futures[firstResolvedFuture];
+-    return firstResolvedFuture;
+-  }),
+-#else
+-  emwgpuWaitAny: (futurePtr, futureCount, timeoutMSPtr) => {
+-    abort('TODO: Implement asyncify-free WaitAny for timeout=0');
+-  },
+-#endif
++  // Return an Emscripten promise, not a suspending JS import. The host
++  // controls suspension; only Dawn interprets future IDs and timeouts.
++  emwgpuWaitAny__deps: ['$addPromise'],
++  emwgpuWaitAny__sig: 'pppp',
++  emwgpuWaitAny: (futurePtr, futureCount, timeoutMSPtr) => addPromise(new Promise((resolve, reject) => {
++    const subscriptions = [];
++    let timer;
++    const finish = (id) => {
++      clearTimeout(timer);
++      // Losing futures (e.g. device loss) may stay pending indefinitely.
++      for (const waiters of subscriptions) waiters.delete(finish);
++      if (id < 0) reject(id);
++      else resolve(id);
++    };
++    try {
++      for (let i = 0; i < futureCount; ++i) {
++        const id = {{{ makeGetValue('(futurePtr + i * 8)', 0, 'i53') }}};
++        const waiters = WebGPU.Internals.futures[id];
++        if (!waiters) return finish(id);
++        waiters.add(finish);
++        subscriptions.push(waiters);
++      }
++      if (timeoutMSPtr) {
++        const ms = {{{ makeGetValue('timeoutMSPtr', 0, 'i32') }}};
++        timer = setTimeout(finish, ms, 0);
++      }
++    } catch {
++      finish(-1);
++    }
++  })),
+ 
 @@ -2137,10 +2141,15 @@
 -      {{{ runtimeKeepalivePop() }}} // onSubmittedWorkDone fulfilled (assumed not to reject)
 +      {{{ runtimeKeepalivePop() }}}
@@ -58,17 +122,27 @@
  
 --- a/webgpu/src/webgpu.cpp
 +++ b/webgpu/src/webgpu.cpp
-@@ -61,9 +61,10 @@
+@@ -25,6 +25,7 @@
+ #include <unordered_map>
+ #include <utility>
+ #include <vector>
++#include <emscripten/promise.h>
+ 
+ // Used for "implementation-defined logging" per webgpu.h spec.
+ // This is a no-op in NDEBUG builds, to reduce code-size.
+@@ -61,9 +62,12 @@
  // and deref it in JS on the other side. The timeout, however, is converted to
  // a int32_t because it will be used with JS setTimeout which actually takes a
  // int32_t.
 -double emwgpuWaitAny(FutureID const* futurePtr,
 -                     size_t futureCount,
 -                     int32_t const* timeoutMSPtr);
-+double pyjs_webgpu_wait_any(FutureID const* futurePtr,
++em_promise_t emwgpuWaitAny(FutureID const* futurePtr,
 +                           size_t futureCount,
 +                           int32_t const* timeoutMSPtr);
-+int pyjs_webgpu_supported();
++int em_host_suspension_supported();
++int em_host_can_suspend();
++double em_host_await_number(em_promise_t promise);
  WGPUTextureFormat emwgpuGetPreferredFormat();
  
  // Device functions, i.e. creation functions to create JS backing objects given
@@ -86,19 +160,21 @@
      if (timeoutNS > 0) {
        // Should have already been validated in WGPUInstanceImpl::WaitAny.
 -      assert(emscripten_has_asyncify());
-+      assert(pyjs_webgpu_supported());
++      if (!em_host_can_suspend()) return WGPUWaitStatus_Error;
  
        std::vector<FutureID> futures;
        std::unordered_map<FutureID, WGPUFutureWaitInfo*> futureIdToInfo;
-@@ -580,8 +581,10 @@
+@@ -580,8 +584,12 @@
        bool hasTimeout = timeoutMS64 <= INT32_MAX;
        int32_t timeoutMS = static_cast<int32_t>(timeoutMS64);
  
 -      FutureID completedId = static_cast<FutureID>(emwgpuWaitAny(
 -          futures.data(), count, hasTimeout ? &timeoutMS : nullptr));
-+      double result = pyjs_webgpu_wait_any(
++      em_promise_t promise = emwgpuWaitAny(
 +          futures.data(), count, hasTimeout ? &timeoutMS : nullptr);
-+      if (result < 0) return WGPUWaitStatus_Error;
++      double result = em_host_await_number(promise);
++      emscripten_promise_destroy(promise);
++      if (!(result >= 0)) return WGPUWaitStatus_Error;
 +      FutureID completedId = static_cast<FutureID>(result);
        if (completedId == kNullFutureId) {
          return WGPUWaitStatus_TimedOut;
@@ -147,7 +223,7 @@
        switch (feature) {
          case WGPUInstanceFeatureName_TimedWaitAny:
 -          if (!emscripten_has_asyncify()) {
-+          if (!pyjs_webgpu_supported()) {
++          if (!em_host_suspension_supported()) {
              DEBUG_PRINTF(
                  "timedWaitAnyEnable requested, but requires Asyncify or JSPI "
                  "which is not available.\n");
@@ -156,7 +232,7 @@
      // TODO(crbug.com/377760848): Use the preprocessor to remove all this code
      // (and emwgpuWaitAny) when building without Asyncify.
 -    assert(emscripten_has_asyncify());
-+    assert(pyjs_webgpu_supported());
++    assert(em_host_suspension_supported());
  
      if (count > mTimedWaitAnyMaxCount) {
        DEBUG_PRINTF(
@@ -165,7 +241,7 @@
    if (!sSupportedFeatures) {
      sSupportedFeatures = std::vector<WGPUInstanceFeatureName>();
 -    if (emscripten_has_asyncify()) {
-+    if (pyjs_webgpu_supported()) {
++    if (em_host_suspension_supported()) {
        sSupportedFeatures->push_back(WGPUInstanceFeatureName_TimedWaitAny);
      }
    }

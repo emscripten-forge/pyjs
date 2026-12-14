@@ -12,15 +12,15 @@
 +        // After settlement, late waits check the native event's readiness.
 +        // Polling and spontaneous callbacks never consume a wait promise.
 +        const waiters = WebGPU.Internals.futures[futureId] = new Set();
-+        const done = (result) => {
++        const done = () => {
 +          delete WebGPU.Internals.futures[futureId];
-+          for (const notify of waiters) notify(result);
++          for (const notify of waiters) notify(futureId);
 +        };
-+        promise.then(() => done(futureId), () => done(-1));
++        promise.then(done, done); // Native readiness distinguishes failure.
        },
      },
  
-@@ -688,33 +692,31 @@
+@@ -688,33 +692,39 @@
 -  // Returns a FutureID that was resolved, or kNullFutureId if timed out.
 -  emwgpuWaitAny__sig: 'dppp',
 -#if ASYNCIFY
@@ -55,18 +55,20 @@
 -#endif
 +  // Return an Emscripten promise, not a suspending JS import. The host
 +  // controls suspension; only Dawn interprets future IDs and timeouts.
-+  emwgpuWaitAny__deps: ['$addPromise'],
++  emwgpuWaitAny__deps: ['$makePromise'],
 +  emwgpuWaitAny__sig: 'pppp',
-+  emwgpuWaitAny: (futurePtr, futureCount, timeoutMSPtr) => addPromise(new Promise((resolve, reject) => {
++  emwgpuWaitAny: (futurePtr, futureCount, timeoutMSPtr) => {
++    const wait = makePromise();
 +    const subscriptions = [];
 +    let timer;
 +    const finish = (id) => {
 +      clearTimeout(timer);
 +      // Losing futures (e.g. device loss) may stay pending indefinitely.
 +      for (const waiters of subscriptions) waiters.delete(finish);
-+      if (id < 0) reject(id);
-+      else resolve(id);
++      wait.resolve(id);
++      return wait.id;
 +    };
++    wait.promise.cancelWait = () => finish(-1);
 +    try {
 +      for (let i = 0; i < futureCount; ++i) {
 +        const id = {{{ makeGetValue('(futurePtr + i * 8)', 0, 'i53') }}};
@@ -82,7 +84,13 @@
 +    } catch {
 +      finish(-1);
 +    }
-+  })),
++    return wait.id;
++  },
++
++  // Destroying an Emscripten handle alone does not cancel its subscriptions.
++  emwgpuCancelWait__deps: ['$getPromise'],
++  emwgpuCancelWait__sig: 'vp',
++  emwgpuCancelWait: (promise) => getPromise(promise).cancelWait(),
  
 @@ -2137,10 +2141,15 @@
 -      {{{ runtimeKeepalivePop() }}} // onSubmittedWorkDone fulfilled (assumed not to reject)
@@ -122,15 +130,16 @@
  
 --- a/webgpu/src/webgpu.cpp
 +++ b/webgpu/src/webgpu.cpp
-@@ -25,6 +25,7 @@
+@@ -25,6 +25,8 @@
  #include <unordered_map>
  #include <utility>
  #include <vector>
++#include <cmath>
 +#include <emscripten/promise.h>
  
  // Used for "implementation-defined logging" per webgpu.h spec.
  // This is a no-op in NDEBUG builds, to reduce code-size.
-@@ -61,9 +62,12 @@
+@@ -61,9 +62,13 @@
  // and deref it in JS on the other side. The timeout, however, is converted to
  // a int32_t because it will be used with JS setTimeout which actually takes a
  // int32_t.
@@ -140,6 +149,7 @@
 +em_promise_t emwgpuWaitAny(FutureID const* futurePtr,
 +                           size_t futureCount,
 +                           int32_t const* timeoutMSPtr);
++void emwgpuCancelWait(em_promise_t promise);
 +int em_host_suspension_supported();
 +int em_host_can_suspend();
 +double em_host_await_number(em_promise_t promise);
@@ -164,7 +174,7 @@
  
        std::vector<FutureID> futures;
        std::unordered_map<FutureID, WGPUFutureWaitInfo*> futureIdToInfo;
-@@ -580,8 +584,12 @@
+@@ -580,8 +585,13 @@
        bool hasTimeout = timeoutMS64 <= INT32_MAX;
        int32_t timeoutMS = static_cast<int32_t>(timeoutMS64);
  
@@ -173,13 +183,14 @@
 +      em_promise_t promise = emwgpuWaitAny(
 +          futures.data(), count, hasTimeout ? &timeoutMS : nullptr);
 +      double result = em_host_await_number(promise);
++      if (std::isnan(result)) emwgpuCancelWait(promise);
 +      emscripten_promise_destroy(promise);
 +      if (!(result >= 0)) return WGPUWaitStatus_Error;
 +      FutureID completedId = static_cast<FutureID>(result);
        if (completedId == kNullFutureId) {
          return WGPUWaitStatus_TimedOut;
        }
-@@ -588,11 +593,17 @@
+@@ -588,11 +598,11 @@
 -      futureIdToInfo[completedId]->completed = true;
  
        std::unique_ptr<TrackedEvent> completed;
@@ -191,13 +202,25 @@
            return WGPUWaitStatus_Success;
          }
  
-+        // A rejected JS operation may have settled before this wait began.
-+        // Never dispatch an event whose ReadyHook did not initialize it.
-+        if (!eventIt->second->mIsReady || eventIt->second->mWaitFailed) {
-+          return WGPUWaitStatus_Error;
-+        }
-+        futureIdToInfo[completedId]->completed = true;
          completed = std::move(eventIt->second);
+@@ -604,9 +614,15 @@
+       }
+ 
+-      if (completed) {
+-        completed->Complete(completedId, EventCompletionType::Ready);
++      // Retire failed events from both indices before invoking callbacks.
++      // A rejected promise may never have initialized the callback result.
++      if (!completed->mIsReady || completed->mWaitFailed) {
++        completed->Complete(completedId, completed->mIsReady
++            ? EventCompletionType::Ready : EventCompletionType::Shutdown);
++        return WGPUWaitStatus_Error;
+       }
++      futureIdToInfo[completedId]->completed = true;
++      completed->Complete(completedId, EventCompletionType::Ready);
+       return WGPUWaitStatus_Success;
+     }
+ 
+     std::map<FutureID, std::unique_ptr<TrackedEvent>> completable;
 @@ -901,6 +912,7 @@
      WGPUShaderModuleImpl::CompilationInfo info(compilationInfo);
      mStatus = status;

@@ -63,7 +63,15 @@ static PyObject* wait_for_adapter(PyObject* self, PyObject* args) {
     }
     WGPUWaitStatus status = wait_any(instance, 1, waits, UINT64_MAX);
     if (status == WGPUWaitStatus_Error) {
-        if (waits[0].completed || results[0]) goto failed;
+        if (waits[0].completed) goto failed;
+        if (results[0] == WGPURequestAdapterStatus_CallbackCancelled) {
+            // Poll before instance teardown: a retired event is already complete.
+            if (wait_any(instance, 1, waits, 0) != WGPUWaitStatus_Success ||
+                !waits[0].completed) goto failed;
+            PyErr_SetString(PyExc_RuntimeError, "WebGPU request cancelled");
+            goto cleanup;
+        }
+        if (results[0]) goto failed;
         PyErr_SetString(PyExc_RuntimeError, "WebGPU wait unavailable");
         goto cleanup;
     }

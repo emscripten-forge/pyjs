@@ -71,7 +71,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: npm-package-dir
-          path: build_root/npm/package/
+          path: |
+            build_root/npm/package/
+            build_root/build_wasm*/_webgpu_wait.so
           if-no-files-found: error
           retention-days: 3
 
@@ -108,7 +110,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: npm-package-dir
-          path: build_root/npm/package
+          path: build_root
 
       # the browser + the system libraries it needs (apt)
       - name: Install the browser

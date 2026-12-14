@@ -27,6 +27,7 @@ endif()
 # executable using pyjs: as MAIN_MODULE it carries the JS implementation for
 # side modules
 option(PYJS_WEBGPU "Enable WebGPU support (emdawnwebgpu port)" ON)
+set(PYJS_EMDAWNWEBGPU_PORT "" CACHE FILEPATH "Patched Emscripten WebGPU port (empty: prepare the SDK port)")
 
 # OpenGL ES 3 / WebGL2 in the runtime (emscripten's GL JS library is always
 # included in a MAIN_MODULE=1 runtime, but only at WebGL1 level without these
@@ -117,7 +118,21 @@ endif()
 # the exported pyjsTargets.cmake e.g. xeus-python); the static lib itself does
 # not use webgpu.h
 if(PYJS_WEBGPU)
-    target_link_options(pyjs INTERFACE "SHELL: --use-port=emdawnwebgpu")
+    include(patches/emdawnwebgpu.cmake)
+    target_emdawnwebgpu(pyjs "${PYJS_EMDAWNWEBGPU_PORT}" share/pyjs/emdawnwebgpu)
+endif()
+
+option(PYJS_TEST_WEBGPU_WAIT "Build the native WebGPU browser test fixture" OFF)
+if(PYJS_WEBGPU AND PYJS_TEST_WEBGPU_WAIT)
+    add_executable(pyjs_test_webgpu_wait tests/webgpu_wait.c)
+    target_include_directories(pyjs_test_webgpu_wait PRIVATE
+        "${PYTHON_INCLUDE_DIR}" "$<TARGET_PROPERTY:pyjs,EMDAWN_INCLUDE_DIR>")
+    target_compile_options(pyjs_test_webgpu_wait PRIVATE -fPIC -fwasm-exceptions)
+    target_link_options(pyjs_test_webgpu_wait PRIVATE -sSIDE_MODULE=1 -fwasm-exceptions)
+    set_target_properties(pyjs_test_webgpu_wait PROPERTIES OUTPUT_NAME "_webgpu_wait" SUFFIX ".so")
+else()
+    # test-page stages this generated file by existence, including in CI.
+    file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/_webgpu_wait.so")
 endif()
 
 ##########################################################

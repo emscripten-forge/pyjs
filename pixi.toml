@@ -135,7 +135,7 @@ cmd = '''
 set -e
 {% for arch in archs | split %}
 EMCC_CFLAGS="$EMCC_CFLAGS{% if arch == 'wasm64' %} -m64{% endif %}" emcmake cmake -S . -B build_root/build_{{ arch }} \
-    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_BUILD_TYPE=Release -DPYJS_TEST_WEBGPU_WAIT=ON \
     -DCMAKE_PREFIX_PATH=$PIXI_PROJECT_ROOT/.pixi/envs/host-{{ arch }} \
     -DCMAKE_FIND_ROOT_PATH=$PIXI_PROJECT_ROOT/.pixi/envs/host-{{ arch }} \
     -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ON \
@@ -220,9 +220,11 @@ cmd = "playwright install {{ browsers }}"
 description = "The test page of the npm package (build_root/pages/npm_<arch>)"
 args = [{ arg = "arch", choices = ["wasm32", "wasm64"] }]
 cmd = '''
+set -e
 python -m pyjs_test_driver build-page npm --package build_root/npm/package --arch {{ arch }} \
     --packages numpy pytest urllib3 requests pyodide-http pooch \
     --out build_root/pages/npm_{{ arch }}
+test ! -f build_root/build_{{ arch }}/_webgpu_wait.so || cp build_root/build_{{ arch }}/_webgpu_wait.so build_root/pages/npm_{{ arch }}/
 '''
 
 # Runs the tests on the npm package that is already in build_root/npm/package,

@@ -662,17 +662,11 @@ export function jspiAwait(h: number, out: number): number | Promise<number> {
     return 0;
   }
   const promise = hGet(h);
-  const taskState = wasmExports.pyjs_capture_task_state();
-  if (!taskState) {
+  const task = captureTask();
+  if (!task) {
     fail(new Error("pyjs: run_sync outside of a promising call (or out of memory)"), out);
     return 0;
   }
-  const task: SuspendedTask = { taskState, stackState: new StackState(), ok: false, value: undefined };
-  const token = nextToken++;
-  suspendedTasks.set(token, task);
-  // back at the event loop level until the task resumes
-  jspi.depth -= 1;
-  jspi.canSuspend = false;
   return Promise.resolve(promise).then(
     (value) => {
       task.ok = true;
@@ -686,17 +680,18 @@ export function jspiAwait(h: number, out: number): number | Promise<number> {
       if (state !== undefined && !state.owned && state.ptr !== 0) {
         task.value = task.copy = value.copy();
       }
-      return token;
+      return task.token;
     },
     (error) => {
       task.value = error;
-      return token;
+      return task.token;
     },
   );
 }
 
-/** a task suspended in run_sync (jspiAwait), until jspiResume */
+/** A Python task suspended in run_sync or a native WebGPU wait. */
 interface SuspendedTask {
+  token: number;
   /** address of its saved thread state (pyjs_capture_task_state) */
   taskState: number;
   stackState: StackState;
@@ -710,6 +705,26 @@ interface SuspendedTask {
 const suspendedTasks = new Map<number, SuspendedTask>();
 let nextToken = 1;
 
+function captureTask(): SuspendedTask | undefined {
+  const taskState = wasmExports.pyjs_capture_task_state();
+  if (!taskState) return;
+  const task = { token: nextToken++, taskState, stackState: new StackState(), ok: false, value: undefined };
+  suspendedTasks.set(task.token, task);
+  jspi.depth -= 1;
+  jspi.canSuspend = false;
+  return task;
+}
+
+function restoreTask(token: number): SuspendedTask {
+  const task = suspendedTasks.get(token)!;
+  suspendedTasks.delete(token);
+  task.stackState.restore();
+  wasmExports.pyjs_restore_task_state(task.taskState);
+  jspi.depth += 1;
+  jspi.canSuspend = true;
+  return task;
+}
+
 /**
  * The second half of run_sync: the task was resumed (it runs again, called by
  * the C side right after pyjs_js_await returned `token`). Put its state back,
@@ -717,12 +732,7 @@ let nextToken = 1;
  * task's C stack: only valid after restore()).
  */
 export function jspiResume(token: number, out: number): number {
-  const task = suspendedTasks.get(token)!;
-  suspendedTasks.delete(token);
-  task.stackState.restore();
-  wasmExports.pyjs_restore_task_state(task.taskState);
-  jspi.depth += 1;
-  jspi.canSuspend = true;
+  const task = restoreTask(token);
   if (!task.ok) {
     return fail(task.value, out);
   }
@@ -738,7 +748,26 @@ export function jspiResume(token: number, out: number): number {
   }
 }
 
-/** for tests: the number of tasks suspended in run_sync */
+/** Native callers borrow an Emscripten promise with a numeric result.
+ * Always resume through wasm, even on rejection, to restore both stacks. */
+export function nativeAwait(promise: Promise<number>): number | Promise<number> {
+  const task = captureTask();
+  if (!task) return 0;
+  return promise.then(
+    (value) => {
+      task.value = value;
+      return task.token;
+    },
+    () => task.token,
+  );
+}
+
+export function nativeResume(token: number): number {
+  const { value } = restoreTask(token);
+  return typeof value === "number" ? value : NaN;
+}
+
+/** for tests: the number of suspended tasks */
 export function suspendedTaskCount(): number {
   return suspendedTasks.size;
 }

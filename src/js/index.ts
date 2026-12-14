@@ -41,6 +41,8 @@ import {
   getindex,
   jspiAwait,
   jspiResume,
+  webgpuAwait,
+  webgpuResume,
   name,
   op,
   setattr,
@@ -48,7 +50,7 @@ import {
   toPy,
   typedArray,
 } from "./jsops";
-import { syncEnter, syncLeave } from "./jspi";
+import { canRunSync, jspiEnabled, syncEnter, syncLeave } from "./jspi";
 import { initPyProxy, taskDone } from "./pyproxy";
 import { bindPython, installModuleApi } from "./runtime";
 
@@ -81,6 +83,10 @@ pyjsCore = {
   toJs,
   jspiAwait,
   jspiResume,
+  webgpuAwait,
+  webgpuResume,
+  jspiEnabled,
+  canRunSync,
   taskDone,
   syncEnter,
   syncLeave,

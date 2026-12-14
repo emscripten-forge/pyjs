@@ -171,6 +171,42 @@ EM_JS(int, pyjs_js_resume, (int token, double out), {
     return pyjsCore.jspiResume(token, out);
 });
 
+EM_JS(int, pyjs_webgpu_supported, (), {
+    return pyjsCore.jspiEnabled();
+});
+
+// A Suspending import can trap on a nested JS frame before its body runs.
+EM_JS(int, pyjs_webgpu_can_wait, (), {
+    return pyjsCore.canRunSync();
+});
+
+EM_JS(int, pyjs_webgpu_await, (double futures, int count, double timeout), {
+    return 0;
+}
+if (typeof WebAssembly !== "undefined" && typeof WebAssembly.Suspending === "function") {
+    pyjs_webgpu_await = new WebAssembly.Suspending(function (futures, count, timeout) {
+        return pyjsCore.webgpuAwait(futures, count, timeout);
+    });
+}
+);
+
+EM_JS(double, pyjs_webgpu_resume, (int token), {
+    return pyjsCore.webgpuResume(token);
+});
+
+extern "C" double pyjs_webgpu_wait_any(const uint64_t* futures, size_t count, const int32_t* timeout)
+{
+    if (!Py_IsInitialized() || !pyjs_webgpu_can_wait()) return -1;
+    PyGILState_STATE gil = PyGILState_Ensure();
+    int token = pyjs_webgpu_await(static_cast<double>(reinterpret_cast<uintptr_t>(futures)),
+                                 static_cast<int>(count),
+                                 static_cast<double>(reinterpret_cast<uintptr_t>(timeout)));
+    // Dawn reserves zero for a real timeout, not an unavailable suspension.
+    double result = token ? pyjs_webgpu_resume(token) : -1;
+    PyGILState_Release(gil);
+    return result;
+}
+
 namespace pyjs
 {
     // An "anonymous namespace" (a namespace without a name) makes everything

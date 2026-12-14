@@ -1,0 +1,171 @@
+--- a/webgpu/src/library_webgpu.js
++++ b/webgpu/src/library_webgpu.js
+@@ -134,10 +134,14 @@
+       // properly at the time of writing.
+-      futures: [],
++      futures: Object.create(null),
+       futureInsert: (futureId, promise) => {
+-#if ASYNCIFY
+-        WebGPU.Internals.futures[futureId] =
+-          new Promise((resolve) => promise.finally(() => resolve(futureId)));
+-#endif
++        // After settlement, late waits check the native event's readiness.
++        // Polling and spontaneous callbacks never consume a wait promise.
++        const waiters = WebGPU.Internals.futures[futureId] = new Set();
++        const done = (result) => {
++          delete WebGPU.Internals.futures[futureId];
++          for (const notify of waiters) notify(result);
++        };
++        promise.then(() => done(futureId), () => done(-1));
+       },
+     },
+ 
+@@ -2137,10 +2141,15 @@
+-      {{{ runtimeKeepalivePop() }}} // onSubmittedWorkDone fulfilled (assumed not to reject)
++      {{{ runtimeKeepalivePop() }}}
+       callUserCallback(() => {
+         _emwgpuOnWorkDoneCompleted(futureId, {{{ gpu.QueueWorkDoneStatus.Success }}});
+       });
++    }, () => {
++      {{{ runtimeKeepalivePop() }}}
++      callUserCallback(() => {
++        _emwgpuOnWorkDoneCompleted(futureId, {{{ gpu.QueueWorkDoneStatus.Error }}});
++      });
+     }));
+   },
+ 
+   wgpuQueueSubmit: (queuePtr, commandCount, commands) => {
+ #if ASSERTIONS
+     assert(commands % 4 === 0);
+@@ -2468,4 +2477,4 @@
+-      {{{ runtimeKeepalivePop() }}} // getCompilationInfo fulfilled (assumed not to reject)
++      {{{ runtimeKeepalivePop() }}}
+       callUserCallback(() => {
+         const messageCount = compilationInfo.messages.length;
+         {{{ makeSetValue('compilationInfoPtr', C_STRUCTS.WGPUCompilationInfo.messageCount, 'messageCount', '*') }}}
+@@ -2529,7 +2538,11 @@
+           {{{ gpu.passAsPointer('compilationInfoPtr') }}});
+       });
+     }, () => {
+-      abort('Unexpected failure in GPUShaderModule.getCompilationInfo().')
++      {{{ runtimeKeepalivePop() }}}
++      callUserCallback(() => {
++        _emwgpuOnCompilationInfoCompleted(futureId, {{{ gpu.CompilationInfoRequestStatus.CallbackCancelled }}},
++          {{{ gpu.passAsPointer('compilationInfoPtr') }}});
++      });
+     }));
+   },
+ 
+--- a/webgpu/src/webgpu.cpp
++++ b/webgpu/src/webgpu.cpp
+@@ -61,9 +61,10 @@
+ // and deref it in JS on the other side. The timeout, however, is converted to
+ // a int32_t because it will be used with JS setTimeout which actually takes a
+ // int32_t.
+-double emwgpuWaitAny(FutureID const* futurePtr,
+-                     size_t futureCount,
+-                     int32_t const* timeoutMSPtr);
++double pyjs_webgpu_wait_any(FutureID const* futurePtr,
++                           size_t futureCount,
++                           int32_t const* timeoutMSPtr);
++int pyjs_webgpu_supported();
+ WGPUTextureFormat emwgpuGetPreferredFormat();
+ 
+ // Device functions, i.e. creation functions to create JS backing objects given
+@@ -428,6 +429,8 @@
+   virtual void Complete(FutureID futureId, EventCompletionType type) = 0;
+ 
+  protected:
++  bool mWaitFailed = false;
++
+   TrackedEvent(InstanceID instance, WGPUCallbackMode mode)
+       : mInstanceId(instance),
+         // Mode can only be 0 if there's no callback, so just pick any default.
+@@ -559,7 +560,7 @@
+     // To handle timeouts, use Asyncify and proxy back into JS.
+     if (timeoutNS > 0) {
+       // Should have already been validated in WGPUInstanceImpl::WaitAny.
+-      assert(emscripten_has_asyncify());
++      assert(pyjs_webgpu_supported());
+ 
+       std::vector<FutureID> futures;
+       std::unordered_map<FutureID, WGPUFutureWaitInfo*> futureIdToInfo;
+@@ -580,8 +581,10 @@
+       bool hasTimeout = timeoutMS64 <= INT32_MAX;
+       int32_t timeoutMS = static_cast<int32_t>(timeoutMS64);
+ 
+-      FutureID completedId = static_cast<FutureID>(emwgpuWaitAny(
+-          futures.data(), count, hasTimeout ? &timeoutMS : nullptr));
++      double result = pyjs_webgpu_wait_any(
++          futures.data(), count, hasTimeout ? &timeoutMS : nullptr);
++      if (result < 0) return WGPUWaitStatus_Error;
++      FutureID completedId = static_cast<FutureID>(result);
+       if (completedId == kNullFutureId) {
+         return WGPUWaitStatus_TimedOut;
+       }
+@@ -588,11 +593,17 @@
+-      futureIdToInfo[completedId]->completed = true;
+ 
+       std::unique_ptr<TrackedEvent> completed;
+       {
+         std::unique_lock<std::mutex> lock(mMutex);
+         auto eventIt = mEvents.find(completedId);
+         if (eventIt == mEvents.end()) {
++          futureIdToInfo[completedId]->completed = true;
+           return WGPUWaitStatus_Success;
+         }
+ 
++        // A rejected JS operation may have settled before this wait began.
++        // Never dispatch an event whose ReadyHook did not initialize it.
++        if (!eventIt->second->mIsReady || eventIt->second->mWaitFailed) {
++          return WGPUWaitStatus_Error;
++        }
++        futureIdToInfo[completedId]->completed = true;
+         completed = std::move(eventIt->second);
+@@ -901,6 +912,7 @@
+     WGPUShaderModuleImpl::CompilationInfo info(compilationInfo);
+     mStatus = status;
+     if (mStatus != WGPUCompilationInfoRequestStatus_Success) {
++      mWaitFailed = true;
+       return;
+     }
+ 
+@@ -1261,7 +1273,10 @@
+   EventType GetType() override { return kType; }
+ 
+-  void ReadyHook(WGPUQueueWorkDoneStatus status) { mStatus = status; }
++  void ReadyHook(WGPUQueueWorkDoneStatus status) {
++    mStatus = status;
++    mWaitFailed = status == WGPUQueueWorkDoneStatus_Error;
++  }
+ 
+   void Complete(FutureID, EventCompletionType type) override {
+     std::string message;
+     if (type == EventCompletionType::Shutdown) {
+@@ -1641,7 +1642,7 @@
+     for (auto feature : features) {
+       switch (feature) {
+         case WGPUInstanceFeatureName_TimedWaitAny:
+-          if (!emscripten_has_asyncify()) {
++          if (!pyjs_webgpu_supported()) {
+             DEBUG_PRINTF(
+                 "timedWaitAnyEnable requested, but requires Asyncify or JSPI "
+                 "which is not available.\n");
+@@ -1716,7 +1717,7 @@
+     // because wgpuCreateInstance should disallow timedWaitAnyEnable.
+     // TODO(crbug.com/377760848): Use the preprocessor to remove all this code
+     // (and emwgpuWaitAny) when building without Asyncify.
+-    assert(emscripten_has_asyncify());
++    assert(pyjs_webgpu_supported());
+ 
+     if (count > mTimedWaitAnyMaxCount) {
+       DEBUG_PRINTF(
+@@ -1842,7 +1843,7 @@
+   static std::optional<std::vector<WGPUInstanceFeatureName>> sSupportedFeatures;
+   if (!sSupportedFeatures) {
+     sSupportedFeatures = std::vector<WGPUInstanceFeatureName>();
+-    if (emscripten_has_asyncify()) {
++    if (pyjs_webgpu_supported()) {
+       sSupportedFeatures->push_back(WGPUInstanceFeatureName_TimedWaitAny);
+     }
+   }

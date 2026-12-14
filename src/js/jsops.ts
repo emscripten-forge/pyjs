@@ -662,17 +662,11 @@ export function jspiAwait(h: number, out: number): number | Promise<number> {
     return 0;
   }
   const promise = hGet(h);
-  const taskState = wasmExports.pyjs_capture_task_state();
-  if (!taskState) {
+  const task = captureTask();
+  if (!task) {
     fail(new Error("pyjs: run_sync outside of a promising call (or out of memory)"), out);
     return 0;
   }
-  const task: SuspendedTask = { taskState, stackState: new StackState(), ok: false, value: undefined };
-  const token = nextToken++;
-  suspendedTasks.set(token, task);
-  // back at the event loop level until the task resumes
-  jspi.depth -= 1;
-  jspi.canSuspend = false;
   return Promise.resolve(promise).then(
     (value) => {
       task.ok = true;
@@ -686,17 +680,18 @@ export function jspiAwait(h: number, out: number): number | Promise<number> {
       if (state !== undefined && !state.owned && state.ptr !== 0) {
         task.value = task.copy = value.copy();
       }
-      return token;
+      return task.token;
     },
     (error) => {
       task.value = error;
-      return token;
+      return task.token;
     },
   );
 }
 
-/** a task suspended in run_sync (jspiAwait), until jspiResume */
+/** A Python task suspended in run_sync or a native WebGPU wait. */
 interface SuspendedTask {
+  token: number;
   /** address of its saved thread state (pyjs_capture_task_state) */
   taskState: number;
   stackState: StackState;
@@ -710,6 +705,26 @@ interface SuspendedTask {
 const suspendedTasks = new Map<number, SuspendedTask>();
 let nextToken = 1;
 
+function captureTask(): SuspendedTask | undefined {
+  const taskState = wasmExports.pyjs_capture_task_state();
+  if (!taskState) return;
+  const task = { token: nextToken++, taskState, stackState: new StackState(), ok: false, value: undefined };
+  suspendedTasks.set(task.token, task);
+  jspi.depth -= 1;
+  jspi.canSuspend = false;
+  return task;
+}
+
+function restoreTask(token: number): SuspendedTask {
+  const task = suspendedTasks.get(token)!;
+  suspendedTasks.delete(token);
+  task.stackState.restore();
+  wasmExports.pyjs_restore_task_state(task.taskState);
+  jspi.depth += 1;
+  jspi.canSuspend = true;
+  return task;
+}
+
 /**
  * The second half of run_sync: the task was resumed (it runs again, called by
  * the C side right after pyjs_js_await returned `token`). Put its state back,
@@ -717,12 +732,7 @@ let nextToken = 1;
  * task's C stack: only valid after restore()).
  */
 export function jspiResume(token: number, out: number): number {
-  const task = suspendedTasks.get(token)!;
-  suspendedTasks.delete(token);
-  task.stackState.restore();
-  wasmExports.pyjs_restore_task_state(task.taskState);
-  jspi.depth += 1;
-  jspi.canSuspend = true;
+  const task = restoreTask(token);
   if (!task.ok) {
     return fail(task.value, out);
   }
@@ -736,6 +746,42 @@ export function jspiResume(token: number, out: number): number {
       task.copy.destroy();
     }
   }
+}
+
+/** Suspend a WebGPU wait with the same Python/C stack handling as run_sync. */
+export function webgpuAwait(futurePtr: number, count: number, timeoutPtr: number): number | Promise<number> {
+  const task = captureTask();
+  if (!task) return 0;
+  // Unlike Promise.race, remove the losing subscriptions even if their
+  // futures (e.g. device loss) stay pending for the lifetime of the app.
+  return new Promise<number>((resolve) => {
+    const subscriptions: Set<WebGPUWaiter>[] = [];
+    let timer: number | undefined;
+    const finish = (id: number) => {
+      clearTimeout(timer);
+      for (const waiters of subscriptions) waiters.delete(finish);
+      task.value = id;
+      resolve(task.token);
+    };
+    try {
+      for (let i = 0; i < count; ++i) {
+        const ptr = futurePtr / 4 + i * 2;
+        const id = HEAPU32[ptr] + HEAPU32[ptr + 1] * 4294967296;
+        const waiters = WebGPU.Internals.futures[id];
+        if (!waiters) return finish(id);
+        waiters.add(finish);
+        subscriptions.push(waiters);
+      }
+      if (timeoutPtr) timer = setTimeout(finish, HEAP32[timeoutPtr / 4], 0);
+    } catch {
+      // Rejecting would bypass webgpuResume and strand both saved stacks.
+      finish(-1);
+    }
+  });
+}
+
+export function webgpuResume(token: number): number {
+  return restoreTask(token).value;
 }
 
 /** for tests: the number of tasks suspended in run_sync */

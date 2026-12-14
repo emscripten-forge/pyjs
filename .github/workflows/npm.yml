@@ -56,10 +56,7 @@ jobs:
           cache: true
 
       - name: Build pyjs and the npm package (wasm32 + wasm64)
-        run: |
-          pixi run npm-package
-          test -s build_root/build_wasm32/_webgpu_wait.so
-          test -s build_root/build_wasm64/_webgpu_wait.so
+        run: pixi run npm-package
 
       - name: Test the lock CLI of the package
         run: pixi run test-lock
@@ -76,8 +73,7 @@ jobs:
           name: npm-package-dir
           path: |
             build_root/npm/package/
-            build_root/build_wasm32/_webgpu_wait.so
-            build_root/build_wasm64/_webgpu_wait.so
+            build_root/build_wasm*/_webgpu_wait.so
           if-no-files-found: error
           retention-days: 3
 

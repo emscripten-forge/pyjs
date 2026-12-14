@@ -748,43 +748,26 @@ export function jspiResume(token: number, out: number): number {
   }
 }
 
-/** Suspend a WebGPU wait with the same Python/C stack handling as run_sync. */
-export function webgpuAwait(futurePtr: number, count: number, timeoutPtr: number): number | Promise<number> {
+/** Native callers borrow an Emscripten promise with a numeric result.
+ * Always resume through wasm, even on rejection, to restore both stacks. */
+export function nativeAwait(promise: Promise<number>): number | Promise<number> {
   const task = captureTask();
   if (!task) return 0;
-  // Unlike Promise.race, remove the losing subscriptions even if their
-  // futures (e.g. device loss) stay pending for the lifetime of the app.
-  return new Promise<number>((resolve) => {
-    const subscriptions: Set<WebGPUWaiter>[] = [];
-    let timer: number | undefined;
-    const finish = (id: number) => {
-      clearTimeout(timer);
-      for (const waiters of subscriptions) waiters.delete(finish);
-      task.value = id;
-      resolve(task.token);
-    };
-    try {
-      for (let i = 0; i < count; ++i) {
-        const ptr = futurePtr / 4 + i * 2;
-        const id = HEAPU32[ptr] + HEAPU32[ptr + 1] * 4294967296;
-        const waiters = WebGPU.Internals.futures[id];
-        if (!waiters) return finish(id);
-        waiters.add(finish);
-        subscriptions.push(waiters);
-      }
-      if (timeoutPtr) timer = setTimeout(finish, HEAP32[timeoutPtr / 4], 0);
-    } catch {
-      // Rejecting would bypass webgpuResume and strand both saved stacks.
-      finish(-1);
-    }
-  });
+  return promise.then(
+    (value) => {
+      task.value = value;
+      return task.token;
+    },
+    () => task.token,
+  );
 }
 
-export function webgpuResume(token: number): number {
-  return restoreTask(token).value;
+export function nativeResume(token: number): number {
+  const { value } = restoreTask(token);
+  return typeof value === "number" ? value : NaN;
 }
 
-/** for tests: the number of tasks suspended in run_sync */
+/** for tests: the number of suspended tasks */
 export function suspendedTaskCount(): number {
   return suspendedTasks.size;
 }

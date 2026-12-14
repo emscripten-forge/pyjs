@@ -4,13 +4,10 @@
 // views of the wasm memory (replaced when the memory grows: never keep a copy)
 declare let HEAPU8: Uint8Array;
 declare let HEAP32: Int32Array;
-declare let HEAPU32: Uint32Array;
 declare let HEAPF64: Float64Array;
 
 // the emscripten Module object
 declare const Module: any;
-type WebGPUWaiter = (id: number) => void;
-declare const WebGPU: { Internals: { futures: Record<number, Set<WebGPUWaiter> | undefined> } };
 
 // the exports of the wasm module (after instantiation)
 declare const wasmExports: any;

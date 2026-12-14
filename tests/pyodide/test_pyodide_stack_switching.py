@@ -46,13 +46,18 @@
 #   `callPromising` task inside the call and resumed a `run_sync` stack the
 #   moment its promise settled, ahead of asyncio tasks already woken. Now both
 #   go through the event loop's queue, as in pyodide; the timer-free tests of
-#   that are in tests/test_stack_switching.py.)
+#   that are in tests/test_stack_switching.py. What is left, in pyodide as
+#   well: a pause of 30 ms between the starts of two of its timers changes the
+#   order. `run_js_async` collects garbage first, so that no collection is
+#   due then.)
 import asyncio
+import gc
 import sys
 
 import pytest
 
 import pyodide_helpers  # noqa: F401  (the JS helpers assert, assertThrows, ...)
+from helpers import js_gc
 from pyodide.code import run_js
 from pyodide.ffi import JSProxy
 from pyodide_helpers import requires_jspi
@@ -119,6 +124,16 @@ async def no_suspended_stack(before=0):
 async def run_js_async(code, timeout=60):
     """pyodide's `selenium.run_js(code)`: the code is the body of an async
     function. (`timeout`: only a guard against a promise that never settles.)"""
+    # A quiet page, as pyodide's tests have it: there pytest runs on the host
+    # and the page holds next to nothing. Here pytest and the whole test
+    # session live in the page (some 100 000 Python objects), where a garbage
+    # collection takes tens of milliseconds, and it starts on an allocation:
+    # in the middle of what the snippet does. That is enough to change the
+    # order in which timers of a snippet end that are 20 - 30 ms apart
+    # (test_sync_async_mix failed that way on CI). Collecting now (Python, and
+    # JavaScript where the browser lets us) leaves nothing due for a while.
+    gc.collect()
+    js_gc()
     before = suspended_stacks()
     try:
         result = await asyncio.wait_for(_run_snippet(code), timeout)

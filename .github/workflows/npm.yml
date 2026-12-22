@@ -130,6 +130,15 @@ jobs:
       - name: Test without JSPI (browser main thread + worker)
         run: pixi run run-tests ${{ matrix.wasm }} ${{ matrix.browser }} "main worker" no-jspi
 
+      - name: Test WebGPU compute with SwiftShader
+        if: matrix.browser == 'chromium'
+        env:
+          PYJS_TEST_WEBGPU_SOFTWARE: "1"
+        run: >-
+          pixi run python -m pyjs_test_driver run build_root/pages/npm_${{ matrix.wasm }}
+          --browser chromium --mode main --option file=test_webgpu_device.py
+          --option require_webgpu=1 --retries 5
+
   bundlers:
     name: bundlers
     needs: build

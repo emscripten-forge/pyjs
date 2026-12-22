@@ -14,6 +14,7 @@ import asyncio
 import functools
 import http.server
 import json
+import os
 import threading
 import time
 import urllib.parse
@@ -136,6 +137,10 @@ async def run_page(page_dir, browser_name="chromium", options=None, headless=Tru
             # garbage collector to run at a known point (the other browsers
             # have no such switch: those tests skip there)
             args = ["--js-flags=--expose-gc"] if browser_name == "chromium" else []
+            if browser_name == "chromium" and os.environ.get("PYJS_TEST_WEBGPU_SOFTWARE") == "1":
+                args += ["--enable-unsafe-webgpu", "--enable-unsafe-swiftshader",
+                         "--use-angle=swiftshader", "--enable-features=Vulkan",
+                         "--use-vulkan=swiftshader"]
             browser = await getattr(p, browser_name).launch(headless=headless, args=args)
             try:
                 page = await browser.new_page()

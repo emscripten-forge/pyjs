@@ -1,7 +1,5 @@
 import asyncio
-import importlib.util
-import os
-import tempfile
+import sys
 
 import pytest
 import pyjs
@@ -9,19 +7,8 @@ import pyjs_core
 
 
 async def test_webgpu_wait_preserves_python_tasks():
-    url = pyjs.js.URL.new("/_webgpu_wait.so", pyjs.js.location.href)
-    response = await pyjs.js.fetch(url)
-    if response.status == 404:
-        pytest.skip("Page built without the WebGPU test fixture")
-    assert response.ok
-    binary = await response.arrayBuffer()
-    with tempfile.TemporaryDirectory() as directory:
-        path = os.path.join(directory, "_webgpu_wait.so")
-        with open(path, "wb") as file:
-            file.write(binary.to_py().tobytes())
-        spec = importlib.util.spec_from_file_location("_webgpu_wait", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+    if "_webgpu_wait" in sys.builtin_module_names:
+        import _webgpu_wait as module
 
         if not pyjs.jspi_enabled():
             with pytest.raises(RuntimeError, match="instance creation failed"):
@@ -118,3 +105,5 @@ async def test_webgpu_wait_preserves_python_tasks():
             await first
         finally:
             gate.restore()
+    else:
+        pytest.skip("Runtime built without the WebGPU test fixture")

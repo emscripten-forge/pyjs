@@ -1,5 +1,5 @@
 #include <Python.h>
-#include <emscripten.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <webgpu/webgpu.h>
 
@@ -94,4 +94,4 @@ static PyMethodDef methods[] = {
     {NULL, NULL, 0, NULL},
 };
 static struct PyModuleDef module = {PyModuleDef_HEAD_INIT, "_webgpu_wait", NULL, -1, methods};
-EMSCRIPTEN_KEEPALIVE PyObject* PyInit__webgpu_wait(void) { return PyModule_Create(&module); }
+PyObject* PyInit__webgpu_wait(void) { return PyModule_Create(&module); }

@@ -136,7 +136,7 @@ jobs:
           PYJS_TEST_WEBGPU_SOFTWARE: "1"
         run: >-
           pixi run python -m pyjs_test_driver run build_root/pages/npm_${{ matrix.wasm }}
-          --browser chromium --mode main --option file=test_webgpu_device.py
+          --browser chromium --mode main --option filter=webgpu
           --option require_webgpu=1 --retries 5
 
   bundlers:

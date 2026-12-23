@@ -156,15 +156,6 @@
  WGPUTextureFormat emwgpuGetPreferredFormat();
  
  // Device functions, i.e. creation functions to create JS backing objects given
-@@ -428,6 +429,8 @@
-   virtual void Complete(FutureID futureId, EventCompletionType type) = 0;
- 
-  protected:
-+  bool mWaitFailed = false;
-+
-   TrackedEvent(InstanceID instance, WGPUCallbackMode mode)
-       : mInstanceId(instance),
-         // Mode can only be 0 if there's no callback, so just pick any default.
 @@ -559,7 +560,7 @@
      // To handle timeouts, use Asyncify and proxy back into JS.
      if (timeoutNS > 0) {
@@ -203,44 +194,27 @@
          }
  
          completed = std::move(eventIt->second);
-@@ -604,9 +614,15 @@
+@@ -604,9 +614,18 @@
        }
- 
+
 -      if (completed) {
 -        completed->Complete(completedId, EventCompletionType::Ready);
-+      // Retire failed events from both indices before invoking callbacks.
-+      // A rejected promise may never have initialized the callback result.
-+      if (!completed->mIsReady || completed->mWaitFailed) {
-+        completed->Complete(completedId, completed->mIsReady
-+            ? EventCompletionType::Ready : EventCompletionType::Shutdown);
++      // The promise settled without the native ReadyHook having run (it was
++      // rejected before): there is no callback result. Only then the wait
++      // itself failed; the event is retired as on shutdown. An operation
++      // that failed (work done / compilation info with an error status) is
++      // a completed future like any other, as with a poll (timeout 0): its
++      // callback gets the status.
++      if (!completed->mIsReady) {
++        completed->Complete(completedId, EventCompletionType::Shutdown);
 +        return WGPUWaitStatus_Error;
        }
 +      futureIdToInfo[completedId]->completed = true;
 +      completed->Complete(completedId, EventCompletionType::Ready);
        return WGPUWaitStatus_Success;
      }
- 
+
      std::map<FutureID, std::unique_ptr<TrackedEvent>> completable;
-@@ -901,6 +912,7 @@
-     WGPUShaderModuleImpl::CompilationInfo info(compilationInfo);
-     mStatus = status;
-     if (mStatus != WGPUCompilationInfoRequestStatus_Success) {
-+      mWaitFailed = true;
-       return;
-     }
- 
-@@ -1261,7 +1273,10 @@
-   EventType GetType() override { return kType; }
- 
--  void ReadyHook(WGPUQueueWorkDoneStatus status) { mStatus = status; }
-+  void ReadyHook(WGPUQueueWorkDoneStatus status) {
-+    mStatus = status;
-+    mWaitFailed = status == WGPUQueueWorkDoneStatus_Error;
-+  }
- 
-   void Complete(FutureID, EventCompletionType type) override {
-     std::string message;
-     if (type == EventCompletionType::Shutdown) {
 @@ -1641,7 +1642,7 @@
      for (auto feature : features) {
        switch (feature) {

@@ -6,6 +6,87 @@ import pyjs
 import pyjs_core
 
 
+async def test_webgpu_native_compute_readback():
+    """What a native WebGPU library (ONNX Runtime, ...) does in one blocking
+    call: request adapter and device, run a compute shader, map the result
+    buffer and read it, each step a timed `wgpuInstanceWaitAny`. Needs a GPU:
+    skips without an adapter, unless the page was opened with
+    `require_webgpu` (the CI run with a software GPU)."""
+    if "_webgpu_wait" not in sys.builtin_module_names:
+        pytest.skip("Runtime built without the WebGPU test fixture")
+    if not pyjs.can_run_sync():
+        pytest.skip("timed waits need JSPI")
+    import _webgpu_wait
+
+    required = pyjs.js.URL.new(pyjs.js.location.href).searchParams.has("require_webgpu")
+    if not pyjs.js.Reflect.has(pyjs.js.navigator, "gpu"):
+        assert not required, "navigator.gpu is required"
+        pytest.skip("navigator.gpu is unavailable")
+
+    values = _webgpu_wait.compute_readback()
+    if values is None:
+        assert not required, "WebGPU adapter is required"
+        pytest.skip("no WebGPU adapter")
+    assert values == (7, 10, 13, 16)
+
+    # the same again while another Python task runs during the waits
+    ticks = 0
+
+    async def tick():
+        nonlocal ticks
+        while True:
+            ticks += 1
+            await asyncio.sleep(0)
+
+    task = asyncio.create_task(tick())
+    try:
+        assert _webgpu_wait.compute_readback() == (7, 10, 13, 16)
+    finally:
+        task.cancel()
+    assert ticks > 0
+
+
+async def test_webgpu_timed_wait_reports_a_failed_operation_in_the_callback():
+    """A timed wait for an operation that fails: the wait worked (success,
+    future completed), the failure is the status the callback gets. The same
+    as with a poll (timeout 0), and what a native library checks: a wait
+    status "error" means the wait itself broke.
+
+    No GPU needed: the adapter is a fake whose queue rejects
+    `onSubmittedWorkDone` (a real browser hardly ever does)."""
+    if "_webgpu_wait" not in sys.builtin_module_names:
+        pytest.skip("Runtime built without the WebGPU test fixture")
+    if not pyjs.can_run_sync():
+        pytest.skip("timed waits need JSPI")
+    if not pyjs.js.Reflect.has(pyjs.js.navigator, "gpu"):
+        pytest.skip("navigator.gpu is unavailable")
+    import _webgpu_wait
+
+    restore = pyjs.js.Function("""
+        const gpu = navigator.gpu;
+        const original = Object.getOwnPropertyDescriptor(gpu, "requestAdapter");
+        const device = {
+            queue: {onSubmittedWorkDone: () => Promise.reject(new Error("work failed"))},
+            lost: new Promise(() => {}),
+            destroy() {},
+        };
+        gpu.requestAdapter = async () => ({requestDevice: async () => device});
+        return () => {
+            if (original) Object.defineProperty(gpu, "requestAdapter", original);
+            else delete gpu.requestAdapter;
+        };
+    """)()
+    try:
+        result = _webgpu_wait.wait_for_failed_work()
+    finally:
+        restore()
+    assert result is not None
+    wait_succeeded, future_completed, callback_got_error = result
+    assert callback_got_error
+    assert wait_succeeded
+    assert future_completed
+
+
 async def test_webgpu_wait_preserves_python_tasks():
     if "_webgpu_wait" in sys.builtin_module_names:
         import _webgpu_wait as module

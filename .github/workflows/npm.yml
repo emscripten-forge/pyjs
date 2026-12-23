@@ -115,7 +115,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: npm-package-dir
-          path: build_root
+          path: build_root/npm/package
 
       # the browser + the system libraries it needs (apt)
       - name: Install the browser

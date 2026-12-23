@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.0)
-project(pyjs VERSION 7.0.0 DESCRIPTION "pyjs")
+project(pyjs VERSION 7.1.0 DESCRIPTION "pyjs")
 
 # What this builds:
 #   pyjs                  libpyjs.a: the Python <-> JavaScript bridge. An
@@ -27,6 +27,7 @@ endif()
 # executable using pyjs: as MAIN_MODULE it carries the JS implementation for
 # side modules
 option(PYJS_WEBGPU "Enable WebGPU support (emdawnwebgpu port)" ON)
+set(PYJS_EMDAWNWEBGPU_PORT "" CACHE FILEPATH "Patched Emscripten WebGPU port (empty: prepare the SDK port)")
 
 # OpenGL ES 3 / WebGL2 in the runtime (emscripten's GL JS library is always
 # included in a MAIN_MODULE=1 runtime, but only at WebGL1 level without these
@@ -117,7 +118,15 @@ endif()
 # the exported pyjsTargets.cmake e.g. xeus-python); the static lib itself does
 # not use webgpu.h
 if(PYJS_WEBGPU)
-    target_link_options(pyjs INTERFACE "SHELL: --use-port=emdawnwebgpu")
+    include(patches/emdawnwebgpu.cmake)
+    target_emdawnwebgpu(pyjs "${PYJS_EMDAWNWEBGPU_PORT}" share/pyjs/emdawnwebgpu)
+endif()
+
+option(PYJS_TEST_WEBGPU_WAIT "Build the native WebGPU browser test fixture" OFF)
+if(PYJS_WEBGPU AND PYJS_TEST_WEBGPU_WAIT)
+    target_sources(pyjs PRIVATE tests/webgpu_wait.c)
+    target_compile_definitions(pyjs PRIVATE PYJS_TEST_WEBGPU_WAIT)
+    target_include_directories(pyjs PRIVATE "$<TARGET_PROPERTY:pyjs,EMDAWN_INCLUDE_DIR>")
 endif()
 
 ##########################################################

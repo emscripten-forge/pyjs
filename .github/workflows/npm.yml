@@ -66,6 +66,13 @@ jobs:
       - name: Example embedder (wasm32 + wasm64)
         run: pixi run example-embed
 
+      # Test runtimes include the static fixture; the publishable tarball above
+      # remains the production build without it.
+      - name: Build test package directory
+        run: |
+          PYJS_TEST_WEBGPU_WAIT=ON pixi run pack
+          pixi run node npm/build.mjs --out build_root/npm/package --stage wasm32=build_root/npm/stage/wasm32 --stage wasm64=build_root/npm/stage/wasm64
+
       # what the test jobs run on: the package as directory
       - name: Upload the package directory
         uses: actions/upload-artifact@v4
@@ -122,6 +129,15 @@ jobs:
       # the same build, JSPI switched off at runtime (like a browser without JSPI)
       - name: Test without JSPI (browser main thread + worker)
         run: pixi run run-tests ${{ matrix.wasm }} ${{ matrix.browser }} "main worker" no-jspi
+
+      - name: Test WebGPU compute with SwiftShader
+        if: matrix.browser == 'chromium'
+        env:
+          PYJS_TEST_WEBGPU_SOFTWARE: "1"
+        run: >-
+          pixi run python -m pyjs_test_driver run build_root/pages/npm_${{ matrix.wasm }}
+          --browser chromium --mode main --option filter=webgpu
+          --option require_webgpu=1 --retries 5
 
   bundlers:
     name: bundlers

@@ -29,6 +29,7 @@ import {
 import { TOO_DEEP, copyOfMemory, fromStream, toStream } from "./deep";
 import { canRunSync, jspi } from "./jspi";
 import { PythonError, destroyBorrowed } from "./pyproxy";
+import { scheduleCallback } from "./scheduler";
 import { StackState } from "./stack_state";
 
 /** return codes (JsRc in src/js_proxy.cpp) */
@@ -749,17 +750,16 @@ export function jspiResume(token: number, out: number): number {
 }
 
 /** Native callers borrow an Emscripten promise with a numeric result.
- * Always resume through wasm, even on rejection, to restore both stacks. */
+ * Always resume through wasm, even on rejection, to restore both stacks.
+ * The stack takes its turn in the queue of scheduler.ts, as in run_sync. */
 export function nativeAwait(promise: Promise<number>): number | Promise<number> {
   const task = captureTask();
   if (!task) return 0;
-  return promise.then(
-    (value) => {
-      task.value = value;
-      return task.token;
-    },
-    () => task.token,
-  );
+  const takeTurn = () => new Promise<number>((resolve) => scheduleCallback(() => resolve(task.token)));
+  return promise.then((value) => {
+    task.value = value;
+    return takeTurn();
+  }, takeTurn);
 }
 
 export function nativeResume(token: number): number {

@@ -3,12 +3,13 @@
 //
 // `scheduleCallback(callback)` runs `callback` in a later task of the event
 // loop (a macrotask: the browser can render and handle events in between), as
-// soon as possible and in the order of the calls. Three things use it:
+// soon as possible and in the order of the calls. Four things use it:
 //   - WebLoop.call_soon (module/pyjs/webloop.py): every step of an asyncio task
 //   - `proxy.callPromising(...)`: a task starts in a later step, never inside
 //     the call (callPythonPromising, pyproxy.ts)
 //   - and with that, the stack suspended in `pyjs.run_sync`: it waits for an
 //     asyncio future, whose callbacks are call_soon callbacks (core.py)
+//   - the stack suspended in a native wait (nativeAwait, jsops.ts)
 // ONE queue for all of them is the point: Python code continues in the order
 // in which things became ready. With separate mechanisms (a microtask here, a
 // message there, a timer elsewhere) that order changes whenever the page was

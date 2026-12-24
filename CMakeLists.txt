@@ -122,11 +122,16 @@ if(PYJS_WEBGPU)
     target_emdawnwebgpu(pyjs "${PYJS_EMDAWNWEBGPU_PORT}" share/pyjs/emdawnwebgpu)
 endif()
 
+# a side module next to the runtime, never part of it: the tests run on the
+# binary that is published
 option(PYJS_TEST_WEBGPU_WAIT "Build the native WebGPU browser test fixture" OFF)
 if(PYJS_WEBGPU AND PYJS_TEST_WEBGPU_WAIT)
-    target_sources(pyjs PRIVATE tests/webgpu_wait.c)
-    target_compile_definitions(pyjs PRIVATE PYJS_TEST_WEBGPU_WAIT)
-    target_include_directories(pyjs PRIVATE "$<TARGET_PROPERTY:pyjs,EMDAWN_INCLUDE_DIR>")
+    add_executable(pyjs_test_webgpu_wait tests/webgpu_wait.c)
+    target_include_directories(pyjs_test_webgpu_wait PRIVATE
+        "${PYTHON_INCLUDE_DIR}" "$<TARGET_PROPERTY:pyjs,EMDAWN_INCLUDE_DIR>")
+    target_compile_options(pyjs_test_webgpu_wait PRIVATE -fPIC -fwasm-exceptions)
+    target_link_options(pyjs_test_webgpu_wait PRIVATE -sSIDE_MODULE=1 -fwasm-exceptions)
+    set_target_properties(pyjs_test_webgpu_wait PROPERTIES OUTPUT_NAME "_webgpu_wait" SUFFIX ".so")
 endif()
 
 ##########################################################

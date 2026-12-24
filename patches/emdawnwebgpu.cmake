@@ -1,5 +1,10 @@
 # Link a Dawn port using the em_host_* suspension hooks. A prebuilt port
 # bypasses the SDK patch step. Install the port for downstream main modules.
+#
+# emdawnwebgpu-jspi.patch is made for Dawn v20260423.175430, the port of
+# emscripten 6.0.8 (VERSION.txt in the port). When emscripten is updated: if
+# the patch does not apply (configure fails), port it to the new sources; if it
+# does, still compare WaitAny / futureInsert. Then update the version here.
 function(target_emdawnwebgpu target port destination)
     if(NOT port)
         find_program(EMBUILDER embuilder REQUIRED)

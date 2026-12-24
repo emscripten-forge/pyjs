@@ -135,7 +135,7 @@ cmd = '''
 set -e
 {% for arch in archs | split %}
 EMCC_CFLAGS="$EMCC_CFLAGS{% if arch == 'wasm64' %} -m64{% endif %}" emcmake cmake -S . -B build_root/build_{{ arch }} \
-    -DCMAKE_BUILD_TYPE=Release -DPYJS_TEST_WEBGPU_WAIT=$PYJS_TEST_WEBGPU_WAIT \
+    -DCMAKE_BUILD_TYPE=Release -DPYJS_TEST_WEBGPU_WAIT=ON \
     -DCMAKE_PREFIX_PATH=$PIXI_PROJECT_ROOT/.pixi/envs/host-{{ arch }} \
     -DCMAKE_FIND_ROOT_PATH=$PIXI_PROJECT_ROOT/.pixi/envs/host-{{ arch }} \
     -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ON \
@@ -224,6 +224,7 @@ set -e
 python -m pyjs_test_driver build-page npm --package build_root/npm/package --arch {{ arch }} \
     --packages numpy pytest urllib3 requests pyodide-http pooch \
     --out build_root/pages/npm_{{ arch }}
+cp build_root/build_{{ arch }}/_webgpu_wait.so build_root/pages/npm_{{ arch }}/
 '''
 
 # Runs the tests on the npm package that is already in build_root/npm/package,
@@ -248,11 +249,6 @@ python -m pyjs_test_driver run build_root/pages/npm_{{ arch }} --label "npm {{ a
     --browser {{ browsers }} --mode {{ modes }} --retries 5 {% if jspi == "no-jspi" %}--disable-jspi{% endif %}
 '''
 
-[tasks.test-package]
-description = "Build the npm package with the static WebGPU test fixture"
-args = [{ arg = "arch", choices = ["wasm32", "wasm64"] }]
-cmd = "PYJS_TEST_WEBGPU_WAIT=ON pixi run npm-package {{ arch }}"
-
 [tasks.test]
 description = "Build the npm package of an arch, run the test suite on it: test <arch> [browsers] [modes] [jspi|no-jspi]"
 args = [
@@ -262,7 +258,7 @@ args = [
   { arg = "jspi", default = "jspi", choices = ["jspi", "no-jspi"] },
 ]
 depends-on = [
-  { task = "test-package", args = ["{{ arch }}"] },
+  { task = "npm-package", args = ["{{ arch }}"] },
   { task = "run-tests", args = ["{{ arch }}", "{{ browsers }}", "{{ modes }}", "{{ jspi }}"] },
 ]
 

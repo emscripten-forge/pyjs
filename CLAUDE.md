@@ -87,14 +87,20 @@ The tests / benchmarks mount `module/pyjs` from the source tree and take the
 runtime (`pyjs_runtime_browser.{js,wasm}`) from the build dir, so Python-only
 changes need no rebuild (the tasks still run cmake, which is a no-op).
 
-WebGPU: `--use-port=emdawnwebgpu` is an `INTERFACE` link option of the `pyjs`
-target (cmake option `PYJS_WEBGPU`, default ON; emscripten downloads the port
-on first use), so every executable linking pyjs gets it: the runtime and, via
+WebGPU: `--use-port=<patched emdawnwebgpu>` is an `INTERFACE` link option of
+the `pyjs` target (cmake option `PYJS_WEBGPU`, default ON;
+`patches/emdawnwebgpu.cmake` downloads the SDK port at configure time and
+patches a copy in the build dir, or takes `PYJS_EMDAWNWEBGPU_PORT`; the patch
+is tied to the Dawn version noted there: check it on every emscripten update),
+so every executable linking pyjs gets it: the runtime and, via
 the exported `pyjsTargets.cmake`, xeus-python. As a `MAIN_MODULE` such an
 executable carries the whole JS side of `webgpu.h` (`Module.WebGPU`, `wgpu*`)
 for side modules. Tests: `tests/test_webgpu.py` (in the runtime),
 `tests/test_webgpu_device.py` (adapter / device; skips without `navigator.gpu` or
-adapter, the usual case headless).
+adapter, the usual case headless), `tests/test_webgpu_wait.py` (native timed
+`wgpuInstanceWaitAny` = `em_host_await_number` in `src/js_proxy.cpp` ->
+`nativeAwait`, resumed through scheduler.ts; fixture `tests/webgpu_wait.c`, a
+side module copied into the npm test pages, never into the package).
 
 WebGL2 / SDL3: `MAIN_MODULE=1` implies `INCLUDE_FULL_LIBRARY`, so emscripten's
 GL JS is always in the runtime, but only at WebGL1 level. cmake options

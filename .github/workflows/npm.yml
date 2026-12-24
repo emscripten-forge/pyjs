@@ -66,19 +66,15 @@ jobs:
       - name: Example embedder (wasm32 + wasm64)
         run: pixi run example-embed
 
-      # Test runtimes include the static fixture; the publishable tarball above
-      # remains the production build without it.
-      - name: Build test package directory
-        run: |
-          PYJS_TEST_WEBGPU_WAIT=ON pixi run pack
-          pixi run node npm/build.mjs --out build_root/npm/package --stage wasm32=build_root/npm/stage/wasm32 --stage wasm64=build_root/npm/stage/wasm64
-
-      # what the test jobs run on: the package as directory
+      # what the test jobs run on: the package as directory + the native test
+      # fixture (paths in the artifact are relative to build_root)
       - name: Upload the package directory
         uses: actions/upload-artifact@v4
         with:
           name: npm-package-dir
-          path: build_root/npm/package/
+          path: |
+            build_root/npm/package/
+            build_root/build_wasm*/_webgpu_wait.so
           if-no-files-found: error
           retention-days: 3
 
@@ -115,7 +111,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: npm-package-dir
-          path: build_root/npm/package
+          path: build_root
 
       # the browser + the system libraries it needs (apt)
       - name: Install the browser

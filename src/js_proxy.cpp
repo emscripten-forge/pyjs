@@ -45,7 +45,6 @@
 
 #include <emscripten.h>
 #include <emscripten/promise.h>
-#include <cmath>
 
 #include <cstddef>
 #include <cmath>
@@ -194,7 +193,14 @@ EM_JS(int, pyjs_native_await, (int id), {
 }
 if (typeof WebAssembly !== "undefined" && typeof WebAssembly.Suspending === "function") {
     pyjs_native_await = new WebAssembly.Suspending(function (id) {
-        return pyjsCore.nativeAwait(getPromise(id));
+        let promise;
+        try {
+            promise = getPromise(id);
+        } catch (e) {
+            // not a promise handle: a JS exception must not reach CPython's frames
+            return 0;
+        }
+        return pyjsCore.nativeAwait(promise);
     });
 }
 );

@@ -210,13 +210,37 @@ target_link_options(my_target PRIVATE
 )
 ```
 
-(`-fwasm-exceptions`, and `-m64` for wasm64, come with the `pyjs` target.)
+(`-fwasm-exceptions`, `-m64` for wasm64 and the WebGPU port, see below, come
+with the `pyjs` target.)
 Such a program fills the file system itself (the archive extractor is part of
 pyjs' own runtime only, not of the static library), e.g. with
 [mambajs](https://github.com/emscripten-forge/mambajs), `FS.writeFile` or
 emscripten's file packager, before Python starts. Shared libraries are not
 preloaded by pyjs: in the main thread, load them after Python started and
 before importing them (see above).
+
+### WebGPU and blocking waits
+
+The `pyjs` target links a patched copy of emscripten's `emdawnwebgpu` port
+(installed in `share/pyjs/emdawnwebgpu`), so C / C++ extension modules can use
+`webgpu.h`. With JSPI, `wgpuInstanceWaitAny` with a timeout > 0 suspends the
+calling Python task like `pyjs.run_sync`, other tasks go on meanwhile:
+
+* Create the instance with the feature `WGPUInstanceFeatureName_TimedWaitAny`.
+  Without JSPI the feature is not available and `wgpuCreateInstance` returns
+  `NULL`; polling (timeout 0) always works.
+* Waiting is possible where `pyjs.can_run_sync()` is True. Elsewhere, e.g. in a
+  synchronous JavaScript callback, the wait returns `WGPUWaitStatus_Error`.
+* An operation that failed is a completed future: the wait returns
+  `WGPUWaitStatus_Success`, the callback gets the error status.
+
+CMake options when building pyjs itself:
+
+* `PYJS_WEBGPU` (default `ON`): link the port.
+* `PYJS_EMDAWNWEBGPU_PORT` (default empty): path of the `emdawnwebgpu.port.py`
+  of an already patched port. If empty, configuring downloads emscripten's port
+  (`embuilder`, needs the network the first time) and patches a copy in the
+  build directory (needs the program `patch`).
 
 ```{note}
 pyjs 6 replaced the pybind11 / embind based core: no
